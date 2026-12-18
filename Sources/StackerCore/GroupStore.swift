@@ -15,6 +15,8 @@ public final class GroupStore: ObservableObject {
     }
 
     public static var defaultURL: URL {
+        // Test runs point this somewhere disposable so they never touch the real groups.
+        if let override = ProcessInfo.processInfo.environment["STACKER_GROUPS_FILE"] { return URL(fileURLWithPath: override) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Stacker", isDirectory: true).appendingPathComponent("groups.json")
     }

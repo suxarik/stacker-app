@@ -41,7 +41,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Two copies would fight over the menu bar, the groups file and System Settings.
         let id = Bundle.main.bundleIdentifier ?? "app.stacker.Stacker"
-        if let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != NSRunningApplication.current }) {
+        if ProcessInfo.processInfo.environment["STACKER_ALLOW_MULTIPLE"] != "1",
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != NSRunningApplication.current }) {
             isDuplicate = true
             other.activate()
             NSApp.terminate(nil)

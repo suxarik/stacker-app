@@ -18,7 +18,11 @@ final class StatusItemsManager: NSObject {
 
     func rebuild(groups: [ItemGroup]) {
         teardown()
-        // Stable autosave names: macOS remembers where the user ⌘-dragged each group icon.
+        // Stable autosave names: macOS remembers where the user ⌘-dragged each group icon. A brand-new item would
+        // otherwise land at the far left of the bar, where a crowded (notch) menu bar hides it, so new ones start
+        // next to Control Center (position 1 = rightmost).
+        for (i, g) in groups.enumerated() { Self.seedPosition("stacker.group.\(g.id.uuidString)", Double(groups.count - i)) }
+        if groups.isEmpty { Self.seedPosition("stacker.menu", 1) }
         for g in groups.reversed() {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = "stacker.group.\(g.id.uuidString)"
@@ -38,6 +42,11 @@ final class StatusItemsManager: NSObject {
             menu.button?.toolTip = "Stacker"
             menuItem = menu
         }
+    }
+
+    private static func seedPosition(_ name: String, _ position: Double) {
+        let key = "NSStatusItem Preferred Position \(name)"
+        if UserDefaults.standard.object(forKey: key) == nil { UserDefaults.standard.set(position, forKey: key) }
     }
 
     /// Applies edited names/symbols to the existing items; returns the groups whose look changed.
