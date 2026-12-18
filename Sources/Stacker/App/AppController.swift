@@ -1,0 +1,375 @@
+import AppKit
+import Combine
+import SwiftUI
+import StackerCore
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+    private let store = GroupStore()
+    private lazy var model = AppModel(store: store)
+    private let status = StatusItemsManager()
+    private let capturer = MenuBarCapturer()
+    private var drawer: DrawerPresenter!
+    private var settingsWindow: NSWindow?
+
+    private var pixelTracker = ChangeTracker()
+    private var textTracker = ChangeTracker()
+    private var pollTask: Task<Void, Never>?
+    private var arrangeTask: Task<Void, Never>?
+    private var arranging = false
+    /// Set when the divider couldn't be placed left of every icon that must stay visible; we then never collapse.
+    private var dividerBlocked = false
+    private var revealedForClick = false
+    private var rehideMonitor: Any?
+    private var cancellables = Set<AnyCancellable>()
+    private var topLevelSignature: [UUID] = []
+    private var assignedSignature: Set<ItemKey> = []
+    private var flashTasks: [UUID: Task<Void, Never>] = [:]
+    private var seenTasks: [UUID: Task<Void, Never>] = [:]
+
+    // MARK: Lifecycle
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let actions = DrawerActions(
+            activate: { [weak self] key in self?.activate(key) },
+            openSettings: { [weak self] in self?.openSettings() },
+            viewed: { [weak self] id in self?.viewed(id) }
+        )
+        drawer = DrawerPresenter(model: model, actions: actions)
+
+        status.onGroupClick = { [weak self] id, button in self?.drawer.toggle(group: id, from: button) }
+        status.onToggleReveal = { [weak self] in self?.toggleReveal() }
+        status.contextMenu = { [weak self] in self?.makeContextMenu() ?? NSMenu() }
+
+        topLevelSignature = store.tree.topLevel.map(\.id)
+        assignedSignature = store.tree.assignedItems
+        status.rebuild(groups: store.tree.topLevel)
+
+        store.$tree.dropFirst().sink { [weak self] tree in self?.treeChanged(tree) }.store(in: &cancellables)
+        model.$revealAll.dropFirst().sink { [weak self] _ in self?.applyDividerPolicy() }.store(in: &cancellables)
+
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.tick()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+
+        // First run (or missing permissions): open settings so the user can get going.
+        if store.tree.groups.isEmpty || !model.permissions.all {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.openSettings() }
+        }
+        scheduleArrange(delay: 1.5)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pollTask?.cancel()
+        // Removing the divider (process exit) brings every hidden icon back.
+    }
+
+    // MARK: Polling
+
+    private func tick() async {
+        let perms = PermissionState()
+        if perms != model.permissions {
+            model.permissions = perms
+            applyDividerPolicy()
+            if perms.accessibility { scheduleArrange(delay: 0.5) }
+        }
+        guard perms.accessibility else { return }
+
+        let items = await Task.detached(priority: .userInitiated) { MenuBarScanner.scan() }.value
+        if items != model.discovered { model.discovered = items }
+
+        if !status.isOrderValid(), status.canRebuildNow, !arranging {
+            status.rebuild(groups: store.tree.topLevel)
+            refreshAllIcons()
+        }
+
+        let assigned = store.tree.assignedItems
+        let targets = items.filter { assigned.contains($0.key) }
+        pixelTracker.prune(keeping: assigned)
+        textTracker.prune(keeping: assigned)
+        guard !targets.isEmpty else { return }
+
+        var changed: [ItemKey] = []
+
+        // Visible items: compare pixels, keep a fresh snapshot for the drawer.
+        if perms.screenRecording {
+            let scale = NSScreen.screens.first?.backingScaleFactor ?? 2
+            let crops = await capturer.capture(items: targets, scale: scale)
+            var fingerprints: [ItemKey: UInt64] = [:]
+            for crop in crops {
+                guard let snap = IconProcessing.process(crop.value, scale: scale) else { continue }
+                fingerprints[crop.key] = snap.fingerprint
+                if model.snapshots[crop.key] != snap { model.snapshots[crop.key] = snap }
+            }
+            changed += pixelTracker.update(fingerprints)
+        }
+
+        // Hidden items can't be captured; fall back to whatever text the app exposes (title, tooltip…).
+        var texts: [ItemKey: UInt64] = [:]
+        for item in targets where !item.isOnScreen && !item.axText.replacingOccurrences(of: "\u{1F}", with: "").isEmpty {
+            texts[item.key] = UInt64(bitPattern: Int64(item.axText.hashValue))
+        }
+        changed += textTracker.update(texts)
+
+        for key in changed where !store.mutedItems.contains(key) { flash(key) }
+    }
+
+    // MARK: Change → parent icon
+
+    private func flash(_ key: ItemKey) {
+        guard let top = store.tree.topLevelGroup(containing: key) else { return }
+        let snap = model.snapshots[key] ?? ItemSnapshot(image: AppInfo.resolve(owner: key.owner).icon, isTemplate: false, fingerprint: 0)
+        model.unseen.insert(key)
+        status.setIcon(for: top, image: snap)
+        flashTasks[top]?.cancel()
+        guard model.flashSeconds > 0 else { return }
+        let seconds = model.flashSeconds
+        flashTasks[top] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.status.setIcon(for: top, image: nil)
+        }
+    }
+
+    /// The user opened a group level: revert its bar icon and clear the item dots a moment later.
+    private func viewed(_ id: UUID) {
+        let tree = store.tree
+        let top = tree.topLevelAncestor(of: id)
+        if id == top {
+            flashTasks[top]?.cancel()
+            status.setIcon(for: top, image: nil)
+        }
+        let direct = Set((tree.group(id)?.members ?? []).compactMap { m -> ItemKey? in
+            if case .item(let k) = m { return k } else { return nil }
+        })
+        seenTasks[id]?.cancel()
+        seenTasks[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.model.unseen.subtract(direct)
+        }
+    }
+
+    private func refreshAllIcons() {
+        for g in store.tree.topLevel { status.setIcon(for: g.id, image: nil) }
+    }
+
+    // MARK: Structure changes
+
+    private func treeChanged(_ tree: GroupTree) {
+        let top = tree.topLevel
+        if top.map(\.id) != topLevelSignature {
+            topLevelSignature = top.map(\.id)
+            status.rebuild(groups: top)
+        } else {
+            refreshAllIcons()   // name / symbol edits
+        }
+        if tree.assignedItems != assignedSignature {
+            assignedSignature = tree.assignedItems
+            scheduleArrange(delay: 1.0)
+        }
+        applyDividerPolicy()
+    }
+
+    // MARK: Hiding / revealing
+
+    private func applyDividerPolicy() {
+        let wantsCollapse = !store.tree.assignedItems.isEmpty
+            && model.permissions.all
+            && !model.revealAll
+            && !revealedForClick
+            && !arranging
+            && !dividerBlocked
+        status.setDivider(wantsCollapse ? .collapsed : .expanded)
+    }
+
+    private func toggleReveal() {
+        model.revealAll.toggle()
+    }
+
+    private func scheduleArrange(delay: Double) {
+        arrangeTask?.cancel()
+        arrangeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self?.arrange()
+        }
+    }
+
+    /// Moves grouped apps left of the divider and everything else right of it (⌘-drag emulation).
+    private func arrange() async {
+        guard !arranging else { return }
+        guard model.permissions.accessibility else { applyDividerPolicy(); return }
+        arranging = true
+        model.banner = nil
+        status.setDivider(.expanded)
+        try? await Task.sleep(for: .milliseconds(500))
+
+        // Give the poller a moment to snapshot freshly grouped icons while they're still visible.
+        for _ in 0..<6 {
+            let missing = model.discovered.contains { store.tree.assignedItems.contains($0.key) && $0.isOnScreen && model.snapshots[$0.key] == nil }
+            if !missing || !model.permissions.screenRecording { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+
+        await placeDivider()
+
+        var failed = Set<ItemKey>()
+        for _ in 0..<30 {
+            guard let div = status.dividerFrame(), div.width < 200 else { break }
+            let assigned = store.tree.assignedItems
+            let items = await Task.detached { MenuBarScanner.scan() }.value
+            guard let item = items.first(where: { item in
+                guard !failed.contains(item.key) else { return false }
+                let inHiddenZone = item.frame.maxX <= div.minX + 2
+                return assigned.contains(item.key) != inHiddenZone
+            }) else { break }
+
+            let toHide = assigned.contains(item.key)
+            let f = item.frame
+            // Hidden zone = left half of the divider; visible zone = right half.
+            let target = CGPoint(x: toHide ? div.minX + 1 : div.maxX - 1, y: f.midY)
+            await ItemInteraction.commandDrag(from: CGPoint(x: f.midX, y: f.midY), to: target)
+            try? await Task.sleep(for: .milliseconds(350))
+
+            let after = await Task.detached { MenuBarScanner.scan() }.value.first { $0.key == item.key }?.frame.minX
+            if after == nil || after == f.minX { failed.insert(item.key) }
+        }
+        if !failed.isEmpty {
+            let names = failed.map { AppInfo.resolve(owner: $0.owner).name }.sorted().joined(separator: ", ")
+            model.banner = "Couldn't move \(names). ⌘-drag \(failed.count == 1 ? "its" : "their") icon next to the ▏divider by hand."
+        }
+        arranging = false
+        applyDividerPolicy()
+    }
+
+    /// Everything left of the divider disappears on collapse, so the divider must sit left of every icon that
+    /// is not grouped – including macOS's own items. If it doesn't, ⌘-drag the divider further left.
+    private func placeDivider() async {
+        let force = ProcessInfo.processInfo.environment["STACKER_DEBUG_DRAG"] == "1"
+        dividerBlocked = false
+        guard !store.tree.assignedItems.isEmpty || force else { return }
+        for attempt in 0..<3 {
+            guard let div = status.dividerFrame(), div.width < 200 else { return }
+            let screenW = NSScreen.screens.first?.frame.width ?? 0
+            if div.minX < 0 || div.maxX > screenW {
+                dividerBlocked = true
+                model.banner = "The menu bar is too full to show Stacker's ▏divider. Quit or hide a few menu bar apps, then choose Arrange Icons Now."
+                return
+            }
+            let assigned = store.tree.assignedItems
+            let items = await Task.detached { MenuBarScanner.scan(includeSystem: true) }.value
+            let strays = items.filter { !assigned.contains($0.key) && $0.frame.maxX <= div.minX + 2 && $0.isOnScreen }
+            guard let leftmost = strays.map(\.frame.minX).min() else { return }
+            if attempt == 2 { break }
+            NSLog("Stacker: moving divider left of %d visible item(s)", strays.count)
+            await ItemInteraction.commandDrag(from: CGPoint(x: div.midX, y: div.midY), to: CGPoint(x: leftmost + 2, y: div.midY))
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        dividerBlocked = true
+        model.banner = "Couldn't move the ▏divider to the far left. ⌘-drag it left of every icon you want to keep visible, then choose Arrange Icons Now."
+    }
+
+    // MARK: Opening a hidden app
+
+    private func activate(_ key: ItemKey) {
+        drawer.close()
+        guard Permissions.hasAccessibility else {
+            model.banner = "Accessibility access is needed to open hidden icons."
+            Permissions.requestAccessibility()
+            return
+        }
+        Task { await openItem(key) }
+    }
+
+    private func openItem(_ key: ItemKey) async {
+        revealedForClick = true
+        status.setDivider(.expanded)
+
+        var target: DiscoveredItem?
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(80))
+            let items = await Task.detached { MenuBarScanner.scan() }.value
+            if let hit = items.first(where: { $0.key == key }), hit.isOnScreen {
+                target = hit
+                break
+            }
+        }
+        guard let target else {
+            revealedForClick = false
+            applyDividerPolicy()
+            model.banner = "Couldn't reach that icon – the menu bar may be too full. Free some space and try again."
+            return
+        }
+        if !ItemInteraction.press(target) {
+            await ItemInteraction.click(at: CGPoint(x: target.frame.midX, y: target.frame.midY))
+        }
+        scheduleRehide()
+    }
+
+    /// Hides the revealed icons again after the user's next click or keystroke (or 30 s, whichever first).
+    private func scheduleRehide() {
+        if let rehideMonitor { NSEvent.removeMonitor(rehideMonitor) }
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, self.revealedForClick else { return }
+            if let m = self.rehideMonitor { NSEvent.removeMonitor(m); self.rehideMonitor = nil }
+            self.revealedForClick = false
+            self.applyDividerPolicy()
+        }
+        // Skip the click we just synthesised.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.revealedForClick else { return }
+            self.rehideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated { finish() } }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { finish() } }
+    }
+
+    // MARK: Menus & windows
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let reveal = NSMenuItem(title: model.revealAll ? "Hide Grouped Icons" : "Show All Grouped Icons", action: #selector(menuToggleReveal), keyEquivalent: "")
+        reveal.target = self
+        menu.addItem(reveal)
+        let arrange = NSMenuItem(title: "Arrange Icons Now", action: #selector(menuArrange), keyEquivalent: "")
+        arrange.target = self
+        menu.addItem(arrange)
+        menu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Stacker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    @objc private func menuToggleReveal() { toggleReveal() }
+    @objc private func menuArrange() { scheduleArrange(delay: 0) }
+    @objc private func menuSettings() { openSettings() }
+
+    func openSettings() {
+        drawer?.close()
+        if settingsWindow == nil {
+            let actions = SettingsActions(
+                arrange: { [weak self] in self?.scheduleArrange(delay: 0) },
+                requestScreenRecording: { Permissions.requestScreenRecording() },
+                requestAccessibility: { Permissions.requestAccessibility() }
+            )
+            let host = NSHostingController(rootView: SettingsView(model: model, store: store, actions: actions))
+            let window = NSWindow(contentViewController: host)
+            window.title = "Stacker"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 820, height: 580))
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+}

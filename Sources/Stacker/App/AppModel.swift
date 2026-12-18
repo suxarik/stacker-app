@@ -1,0 +1,42 @@
+import AppKit
+import Combine
+import StackerCore
+
+@MainActor
+final class AppModel: ObservableObject {
+    let store: GroupStore
+    @Published var snapshots: [ItemKey: ItemSnapshot] = [:]
+    /// Items whose icon changed and which the user hasn't looked at yet.
+    @Published var unseen: Set<ItemKey> = []
+    @Published var discovered: [DiscoveredItem] = []
+    @Published var permissions = PermissionState()
+    /// Setup mode: keep every hidden icon visible in the menu bar.
+    @Published var revealAll = false
+    @Published var banner: String?
+    /// 0 = until the group is opened.
+    @Published var flashSeconds: Double {
+        didSet { UserDefaults.standard.set(flashSeconds, forKey: "flashSeconds") }
+    }
+
+    init(store: GroupStore) {
+        self.store = store
+        let saved = UserDefaults.standard.object(forKey: "flashSeconds") as? Double
+        flashSeconds = saved ?? 30
+    }
+
+    func hasUnseen(in group: UUID) -> Bool {
+        store.tree.allItems(in: group).contains { unseen.contains($0) }
+    }
+}
+
+struct DrawerActions {
+    var activate: (ItemKey) -> Void
+    var openSettings: () -> Void
+    var viewed: (UUID) -> Void
+}
+
+final class DrawerNav: ObservableObject {
+    @Published var path: [UUID] = []
+    func push(_ id: UUID) { path.append(id) }
+    func pop() { if path.count > 1 { path.removeLast() } }
+}
