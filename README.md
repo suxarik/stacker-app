@@ -34,10 +34,14 @@ If Stacker quits or crashes the divider disappears and every icon comes back.
 
 ## Known limits (read before relying on it)
 
-- **Verified on a real macOS 27 menu bar:** item discovery, icon capture/extraction (7 of 9 icons clean on a busy wallpaper),
-  window/UI build, ⌘-drag synthesis moves a status item. **Not verified end to end:** auto-arranging third-party items, the
-  collapse/hide cycle, reveal-and-open. Treat those as experimental; setup mode ("Show all grouped icons") plus a manual
-  ⌘-drag is the fallback.
+- **Verified on a real macOS 27 menu bar (notch MacBook, 9 icons):** item discovery, icon capture/extraction (7 of 9 clean
+  on a busy wallpaper), UI, synthetic ⌘-drag of third-party items (short and long moves), and one end-to-end arrange where
+  a grouped app (OrbStack) was dragged into the hidden zone and came back when Stacker quit.
+- **Not verified:** the collapse/hide cycle and reveal-and-open. On the test bar Stacker's divider ended up off-screen
+  (the bar was already full), so Stacker correctly refused to collapse and showed a "menu bar too full" message. Those two
+  steps need a bar with room for Stacker's items (divider ≈ 8 pt plus one icon per group).
+- Safety: Stacker only collapses after an arrange pass verified the divider is on-screen and every grouped app is left of
+  it; otherwise everything stays visible.
 - Hidden icons cannot be captured, so changes to them are detected through Accessibility text (title/tooltip) only;
   pixel-level change detection works while an icon is visible.
 - A crowded menu bar (notch Macs) can push the divider off-screen; Stacker then refuses to collapse and says so.

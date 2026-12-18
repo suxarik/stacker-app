@@ -12,7 +12,7 @@ final class AppModel: ObservableObject {
     @Published var permissions = PermissionState()
     /// Setup mode: keep every hidden icon visible in the menu bar.
     @Published var revealAll = false
-    @Published var banner: String?
+    @Published var banner: String? { didSet { if let b = banner { NSLog("Stacker banner: %@", b) } } }
     /// 0 = until the group is opened.
     @Published var flashSeconds: Double {
         didSet { UserDefaults.standard.set(flashSeconds, forKey: "flashSeconds") }

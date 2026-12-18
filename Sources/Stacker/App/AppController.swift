@@ -17,8 +17,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var pollTask: Task<Void, Never>?
     private var arrangeTask: Task<Void, Never>?
     private var arranging = false
-    /// Set when the divider couldn't be placed left of every icon that must stay visible; we then never collapse.
-    private var dividerBlocked = false
+    /// Collapsing is only allowed after an arrange pass proved the divider is on-screen, sits left of every icon
+    /// that must stay visible, and every grouped app is left of it. Reset whenever the items are rebuilt.
+    private var dividerVerified = false
     private var revealedForClick = false
     private var rehideMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
@@ -82,6 +83,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if items != model.discovered { model.discovered = items }
 
         if !status.isOrderValid(), status.canRebuildNow, !arranging {
+            dividerVerified = false
             status.rebuild(groups: store.tree.topLevel)
             refreshAllIcons()
         }
@@ -163,6 +165,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let top = tree.topLevel
         if top.map(\.id) != topLevelSignature {
             topLevelSignature = top.map(\.id)
+            dividerVerified = false
             status.rebuild(groups: top)
         } else {
             refreshAllIcons()   // name / symbol edits
@@ -177,12 +180,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: Hiding / revealing
 
     private func applyDividerPolicy() {
-        let wantsCollapse = !store.tree.assignedItems.isEmpty
+        let wantsCollapse = ProcessInfo.processInfo.environment["STACKER_NO_ARRANGE"] != "1"
+            && !store.tree.assignedItems.isEmpty
             && model.permissions.all
             && !model.revealAll
             && !revealedForClick
             && !arranging
-            && !dividerBlocked
+            && dividerVerified
         status.setDivider(wantsCollapse ? .collapsed : .expanded)
     }
 
@@ -201,7 +205,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     /// Moves grouped apps left of the divider and everything else right of it (⌘-drag emulation).
     private func arrange() async {
-        guard !arranging else { return }
+        guard !arranging, ProcessInfo.processInfo.environment["STACKER_NO_ARRANGE"] != "1" else { return }
         guard model.permissions.accessibility else { applyDividerPolicy(); return }
         arranging = true
         model.banner = nil
@@ -215,7 +219,14 @@ final class AppController: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(500))
         }
 
-        await placeDivider()
+        let placed = await placeDivider()
+        guard placed else {
+            // Never move anything unless the divider is verified on-screen; grouped apps simply stay visible.
+            dividerVerified = false
+            arranging = false
+            applyDividerPolicy()
+            return
+        }
 
         var failed = Set<ItemKey>()
         for _ in 0..<30 {
@@ -229,6 +240,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             }) else { break }
 
             let toHide = assigned.contains(item.key)
+            NSLog("Stacker: arranging %@ -> %@ (divider x=%.0f..%.0f, item x=%.0f)", item.displayName, toHide ? "hidden zone" : "visible zone", div.minX, div.maxX, item.frame.minX)
             let f = item.frame
             // Hidden zone = left half of the divider; visible zone = right half.
             let target = CGPoint(x: toHide ? div.minX + 1 : div.maxX - 1, y: f.midY)
@@ -236,41 +248,43 @@ final class AppController: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(350))
 
             let after = await Task.detached { MenuBarScanner.scan() }.value.first { $0.key == item.key }?.frame.minX
+            NSLog("Stacker: %@ moved from x=%.0f to x=%@", item.displayName, f.minX, after.map { String(format: "%.0f", $0) } ?? "gone")
             if after == nil || after == f.minX { failed.insert(item.key) }
         }
         if !failed.isEmpty {
             let names = failed.map { AppInfo.resolve(owner: $0.owner).name }.sorted().joined(separator: ", ")
             model.banner = "Couldn't move \(names). ⌘-drag \(failed.count == 1 ? "its" : "their") icon next to the ▏divider by hand."
         }
+        dividerVerified = placed && failed.isEmpty
         arranging = false
         applyDividerPolicy()
     }
 
     /// Everything left of the divider disappears on collapse, so the divider must sit left of every icon that
     /// is not grouped – including macOS's own items. If it doesn't, ⌘-drag the divider further left.
-    private func placeDivider() async {
+    @discardableResult
+    private func placeDivider() async -> Bool {
         let force = ProcessInfo.processInfo.environment["STACKER_DEBUG_DRAG"] == "1"
-        dividerBlocked = false
-        guard !store.tree.assignedItems.isEmpty || force else { return }
+        dividerVerified = false
+        guard !store.tree.assignedItems.isEmpty || force else { return true }
         for attempt in 0..<3 {
-            guard let div = status.dividerFrame(), div.width < 200 else { return }
-            let screenW = NSScreen.screens.first?.frame.width ?? 0
-            if div.minX < 0 || div.maxX > screenW {
-                dividerBlocked = true
-                model.banner = "The menu bar is too full to show Stacker's ▏divider. Quit or hide a few menu bar apps, then choose Arrange Icons Now."
-                return
+            guard let div = status.dividerFrame(), div.width < 200 else { return false }
+            let own = await Task.detached { MenuBarScanner.scan(excluding: -1).filter { $0.pid == getpid() } }.value
+            if own.count < status.expectedItemCount || own.contains(where: { !$0.isOnScreen }) {
+                model.banner = "The menu bar is too full to show Stacker's ▏divider (\(own.count) of \(status.expectedItemCount) Stacker items fit). Quit or hide a few menu bar apps, then choose Arrange Icons Now. Grouped apps stay visible until then."
+                return false
             }
             let assigned = store.tree.assignedItems
             let items = await Task.detached { MenuBarScanner.scan(includeSystem: true) }.value
             let strays = items.filter { !assigned.contains($0.key) && $0.frame.maxX <= div.minX + 2 && $0.isOnScreen }
-            guard let leftmost = strays.map(\.frame.minX).min() else { return }
+            guard let leftmost = strays.map(\.frame.minX).min() else { return true }
             if attempt == 2 { break }
             NSLog("Stacker: moving divider left of %d visible item(s)", strays.count)
             await ItemInteraction.commandDrag(from: CGPoint(x: div.midX, y: div.midY), to: CGPoint(x: leftmost + 2, y: div.midY))
             try? await Task.sleep(for: .milliseconds(500))
         }
-        dividerBlocked = true
         model.banner = "Couldn't move the ▏divider to the far left. ⌘-drag it left of every icon you want to keep visible, then choose Arrange Icons Now."
+        return false
     }
 
     // MARK: Opening a hidden app

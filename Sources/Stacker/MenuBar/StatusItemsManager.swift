@@ -25,6 +25,7 @@ final class StatusItemsManager: NSObject {
     private var lastRebuild = Date.distantPast
 
     private static let collapsedLength: CGFloat = 10_000
+    private static let expandedLength: CGFloat = 8
 
     // MARK: Building
 
@@ -49,10 +50,14 @@ final class StatusItemsManager: NSObject {
             setIcon(for: g.id, image: nil)
         }
 
-        let menu = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        menu.autosaveName = "stacker.menu"
-        configure(menu.button, identifier: "menu")
-        menuItem = menu
+        // The Stacker menu item only exists while there are no groups; afterwards the group icons carry the
+        // same actions in their right-click menu, which saves precious menu bar space.
+        if groups.isEmpty {
+            let menu = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            menu.autosaveName = "stacker.menu"
+            configure(menu.button, identifier: "menu")
+            menuItem = menu
+        }
 
         let div = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         div.autosaveName = "stacker.divider"
@@ -92,7 +97,7 @@ final class StatusItemsManager: NSObject {
     private func applyDividerState() {
         switch dividerState {
         case .expanded:
-            divider?.length = NSStatusItem.variableLength
+            divider?.length = Self.expandedLength
             divider?.button?.image = Self.dividerImage
             menuItem?.button?.image = Self.symbol("chevron.right.2", 12, "Hide grouped icons")
             menuItem?.button?.toolTip = "Stacker – click to hide grouped icons"
@@ -125,6 +130,9 @@ final class StatusItemsManager: NSObject {
         let others = ([menuItem] + groupItems.values.map { Optional($0) }).compactMap { cgFrame(of: $0) }
         return others.allSatisfy { d.maxX <= $0.minX + 1 }
     }
+
+    /// Divider + group items + (menu item when there are no groups).
+    var expectedItemCount: Int { (divider == nil ? 0 : 1) + groupItems.count + (menuItem == nil ? 0 : 1) }
 
     var canRebuildNow: Bool { Date().timeIntervalSince(lastRebuild) > 5 }
 
