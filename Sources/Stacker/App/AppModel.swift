@@ -12,6 +12,8 @@ final class AppModel: ObservableObject {
     @Published var permissions = PermissionState()
     /// Setup mode: keep every grouped app in the menu bar.
     @Published var revealAll = false
+    /// Grouped apps (bundle ids) that System Settings has no "Allow in the Menu Bar" switch for.
+    @Published var noSwitch: Set<String> = []
     @Published var banner: String? { didSet { if let b = banner { NSLog("Stacker banner: %@", b) } } }
     /// 0 = until the group is opened.
     @Published var flashSeconds: Double {

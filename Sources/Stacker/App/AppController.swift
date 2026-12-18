@@ -281,6 +281,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func treeChanged(_ tree: GroupTree) {
         lastTreeChange = Date()
+        model.noSwitch.formIntersection(Set(tree.assignedItems.map(\.owner)))
         let top = tree.topLevel
         if top.map(\.id) != topLevelSignature {
             topLevelSignature = top.map(\.id)
@@ -377,13 +378,12 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         let outcome = await MenuBarVisibility.apply(request)
         if let error = outcome.error { NSLog("Stacker: %@", error); model.banner = error }
-        else if !outcome.missing.isEmpty {
-            model.banner = "System Settings has no switch for \(outcome.missing.sorted().joined(separator: ", ")), so it stays in the menu bar."
-        } else { model.banner = nil }
+        else { model.banner = nil }
 
         for owner in toDisable {
             guard let name = nameOf[owner] else { continue }
             if outcome.missing.contains(name) {
+                model.noSwitch.insert(owner)
                 failedUntil[owner] = Date().addingTimeInterval(3600)   // no row in System Settings (e.g. a system item): don't keep retrying
             } else if outcome.states[name] == false {
                 confirmedOff.insert(owner)

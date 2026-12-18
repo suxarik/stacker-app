@@ -21,11 +21,14 @@ struct DrawerView: View {
                     grid(group)
                         .id(group.id)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97)), removal: .opacity))
-                    if let banner = model.banner {
-                        Label(banner, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(notes(for: group), id: \.self) { note in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            Text(note).foregroundStyle(.secondary)
+                        }
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(14)
@@ -41,6 +44,18 @@ struct DrawerView: View {
     }
 
     // MARK: Pieces
+
+    /// Warnings that matter for this group only: apps in it that can't be hidden, plus any general error.
+    private func notes(for group: ItemGroup) -> [String] {
+        var out: [String] = []
+        let stuck = tree.allItems(in: group.id).map(\.owner).filter { model.noSwitch.contains($0) }
+        let names = Array(Set(stuck)).map { AppInfo.resolve(owner: $0).name }.sorted()
+        if !names.isEmpty {
+            out.append("\(names.joined(separator: ", ")) can't be hidden (no switch in System Settings) and stays in the menu bar.")
+        }
+        if let banner = model.banner { out.append(banner) }
+        return out
+    }
 
     private func header(_ group: ItemGroup) -> some View {
         HStack(spacing: 8) {
