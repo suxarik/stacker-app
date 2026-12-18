@@ -12,8 +12,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var drawer: DrawerPresenter!
     private var settingsWindow: NSWindow?
 
-    private var pixelTracker = ChangeTracker()
+    private var pixelTracker: ChangeTracker = { var t = ChangeTracker(); t.tolerance = 6; return t }()
     private var textTracker = ChangeTracker()
+    private var rateLimiter = ChangeRateLimiter()
     private var pollTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var topLevelSignature: [UUID] = []
@@ -122,6 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         let assigned = store.tree.assignedItems
         pixelTracker.prune(keeping: assigned)
+        rateLimiter.forget(keeping: assigned)
         textTracker.prune(keeping: assigned)
 
         // Icons of switched-off apps aren't drawn anywhere (their Accessibility frame is stale), so only
@@ -136,7 +138,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             texts[item.key] = UInt64(bitPattern: Int64(item.axText.hashValue))
         }
         changed += textTracker.update(texts)
-        for key in changed where !store.mutedItems.contains(key) { flash(key) }
+        notify(changed)
 
         // Apps that still need hiding (new group member, app just launched, earlier attempt failed).
         let pending = pendingOwners(items: items)
@@ -193,7 +195,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let items = await waitForStableItems(keys)
             let targets = items.filter { keys.contains($0.key) && $0.isOnScreen }
             let changed = await captureAndDetect(items: items, targets: targets)
-            for key in changed where !store.mutedItems.contains(key) { flash(key) }
+            notify(changed)
         }
         _ = await MenuBarVisibility.apply(Dictionary(uniqueKeysWithValues: names.map { ($0, false) }))
         confirmedOff.formUnion(owners)
@@ -202,6 +204,15 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Change → parent icon
+
+    /// Shows changes on the group icons, except for muted apps and apps that change too often to be meaningful.
+    private func notify(_ keys: [ItemKey]) {
+        rateLimiter.limit = model.noisyLimit
+        for key in keys where !store.mutedItems.contains(key) {
+            if rateLimiter.allow(key) { NSLog("Stacker: change %@", key.description); flash(key) }
+            else { NSLog("Stacker: ignoring noisy icon %@", key.description) }
+        }
+    }
 
     private func flash(_ key: ItemKey) {
         guard let top = store.tree.topLevelGroup(containing: key) else { return }
@@ -341,7 +352,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         for owner in toDisable {
             guard let name = nameOf[owner] else { continue }
             if outcome.missing.contains(name) {
-                failedUntil[owner] = Date().addingTimeInterval(300)
+                failedUntil[owner] = Date().addingTimeInterval(3600)   // no row in System Settings (e.g. a system item): don't keep retrying
             } else if outcome.states[name] == false {
                 confirmedOff.insert(owner)
                 if outcome.flipped[name] == false { hiddenByUs[owner] = name }   // only undo what we did ourselves

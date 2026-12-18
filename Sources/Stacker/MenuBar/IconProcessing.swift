@@ -117,16 +117,24 @@ enum IconProcessing {
         }
         guard maxX >= minX, maxY >= minY else { return nil }
 
-        // Fingerprint the matted artwork (coarsely), so wallpaper shifts behind the bar don't register.
-        var hash: UInt64 = 0xcbf29ce484222325
+        // Fingerprint = 8×8 average-hash of the matted artwork (bit set where a cell is brighter/denser than the
+        // average), so wallpaper shifts and capture noise flip at most a few bits. Compare with a tolerance.
+        let bw = maxX - minX + 1, bh = maxY - minY + 1
+        var sums = [Double](repeating: 0, count: 64), counts = [Double](repeating: 0, count: 64)
         for y in minY...maxY {
             for x in minX...maxX {
                 let i = (y * w + x) * 4
-                let vals = mono ? [Int(out[i + 3]) >> 4] : [Int(out[i]) >> 5, Int(out[i + 1]) >> 5, Int(out[i + 2]) >> 5, Int(out[i + 3]) >> 4]
-                for v in vals { hash = (hash ^ UInt64(v)) &* 0x100000001b3 }
+                let a = Double(out[i + 3]) / 255
+                let value = mono ? a : (0.3 * Double(out[i]) + 0.59 * Double(out[i + 1]) + 0.11 * Double(out[i + 2])) / 255 * a + a
+                let cell = min(7, (y - minY) * 8 / bh) * 8 + min(7, (x - minX) * 8 / bw)
+                sums[cell] += value
+                counts[cell] += 1
             }
         }
-        hash = (hash ^ UInt64(maxX - minX + 1)) &* 0x100000001b3
+        let means = (0..<64).map { counts[$0] > 0 ? sums[$0] / counts[$0] : 0 }
+        let average = means.reduce(0, +) / 64
+        var hash: UInt64 = 0
+        for (i, m) in means.enumerated() where m > average { hash |= 1 << UInt64(i) }
 
         let image: CGImage? = out.withUnsafeMutableBytes { buf in
             CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,

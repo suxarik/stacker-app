@@ -163,4 +163,13 @@ final class ChangeTrackerTests: XCTestCase {
         XCTAssertEqual(t.update([k1: 1]), [])
         XCTAssertEqual(t.update([k1: 2]), [k1])
     }
+
+    func testToleranceIgnoresSmallFingerprintNoise() {
+        var t = ChangeTracker()
+        t.tolerance = 4
+        let k = ItemKey(owner: "a", title: "")
+        _ = t.update([k: 0b1111_0000])
+        XCTAssertTrue(t.update([k: 0b1111_0011]).isEmpty)          // 2 bits: noise
+        XCTAssertEqual(t.update([k: 0b0000_1111_0000_1111]), [k])  // many bits: a real change
+    }
 }

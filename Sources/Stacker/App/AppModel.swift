@@ -23,10 +23,16 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(peekSeconds, forKey: "peekSeconds") }
     }
 
+    /// An app that changes more often than this many times a minute stops changing the group icon. 0 = no limit.
+    @Published var noisyLimit: Int {
+        didSet { UserDefaults.standard.set(noisyLimit, forKey: "noisyLimit") }
+    }
+
     init(store: GroupStore) {
         self.store = store
         let saved = UserDefaults.standard.object(forKey: "flashSeconds") as? Double
         flashSeconds = saved ?? 30
+        noisyLimit = UserDefaults.standard.object(forKey: "noisyLimit") as? Int ?? 3
         peekSeconds = UserDefaults.standard.object(forKey: "peekSeconds") as? Double ?? 0
     }
 

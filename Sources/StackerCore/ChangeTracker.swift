@@ -9,6 +9,9 @@ public struct ChangeTracker {
     public private(set) var fingerprints: [ItemKey: UInt64] = [:]
     public var massChangeFraction: Double = 0.6
     public var minItemsForMassCheck: Int = 3
+    /// How many fingerprint bits may differ before it counts as a change (0 = exact match). Perceptual hashes of
+    /// icons use a few bits of slack so capture noise doesn't read as a change.
+    public var tolerance: Int = 0
 
     public init() {}
 
@@ -19,8 +22,9 @@ public struct ChangeTracker {
         for (key, fp) in latest {
             if let old = fingerprints[key] {
                 comparable += 1
-                if old != fp { changed.append(key) }
+                if (old ^ fp).nonzeroBitCount > tolerance { changed.append(key) }
             }
+            if let old = fingerprints[key], (old ^ fp).nonzeroBitCount <= tolerance { continue }   // keep the reference stable
             fingerprints[key] = fp
         }
         if comparable >= minItemsForMassCheck,

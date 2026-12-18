@@ -48,9 +48,15 @@ private struct GroupsTab: View {
 
     var body: some View {
         HSplitView {
-            sidebar.frame(minWidth: 210, idealWidth: 230, maxWidth: 300)
-            detail.frame(minWidth: 440)
+            sidebar
+                .frame(minWidth: 210, idealWidth: 230, maxWidth: 300)
+                .frame(maxHeight: .infinity)
+            detail
+                .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Without this the tab view lets the split view shrink to its content and parks it at the bottom.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if selection == nil { selection = store.tree.topLevel.first?.id } }
     }
 
     private var sidebar: some View {
@@ -59,6 +65,7 @@ private struct GroupsTab: View {
                 Label(node.name, systemImage: node.symbol)
             }
             .listStyle(.sidebar)
+            .frame(maxHeight: .infinity)
             Divider()
             HStack(spacing: 4) {
                 Menu {
@@ -87,10 +94,13 @@ private struct GroupsTab: View {
             GroupDetail(model: model, store: store, groupID: id)
                 .id(id)
         } else {
-            ContentUnavailableView(
-                "No Group Selected", systemImage: "square.stack.3d.up",
-                description: Text("Create a group with + and add menu bar apps to it.")
-            )
+            ContentUnavailableView {
+                Label("No Group Selected", systemImage: "square.stack.3d.up")
+            } description: {
+                Text(store.tree.groups.isEmpty ? "Create a group, then add the menu bar apps you want tucked away." : "Pick a group on the left, or create a new one.")
+            } actions: {
+                Button("New Group") { selection = create(in: nil) }.buttonStyle(.borderedProminent)
+            }
         }
     }
 
@@ -287,6 +297,14 @@ private struct GeneralTab: View {
                     Text("2 minutes").tag(120.0)
                     Text("Until I open the group").tag(0.0)
                 }
+                Picker("Ignore icons that change too often", selection: $model.noisyLimit) {
+                    Text("Never ignore").tag(0)
+                    Text("More than 2 changes a minute").tag(2)
+                    Text("More than 3 changes a minute").tag(3)
+                    Text("More than 5 changes a minute").tag(5)
+                }
+                Text("An app whose icon keeps changing (a clock, a meter, an animation) would make the group icon flicker. Past this limit its changes stop showing on the group until it calms down.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Re-check hidden icons", selection: $model.peekSeconds) {
                     Text("Never").tag(0.0)
                     Text("Every 5 minutes").tag(300.0)

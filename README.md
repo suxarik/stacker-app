@@ -35,7 +35,10 @@ starts in the background and is closed again if Stacker started it).
 3. When a grouped app's icon changes, the group's icon keeps its own symbol and shows the changed app's icon as a small
    picture-in-picture inset with a blue dot. Clicking the group while it shows a changed
    icon opens that app's own menu directly; ⌥-click or the right-click menu opens the drawer.
-4. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
+4. Icons that change constantly (clocks, meters, animations) are ignored once they exceed a limit (default: more than 3
+   changes a minute; Settings → Ignore icons that change too often), so the group icon doesn't flicker. Change detection
+   compares a tolerant 64-bit picture hash, not exact pixels.
+5. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
    touched them are left alone.
 
 ## Known limits (read before relying on it)
