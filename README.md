@@ -1,59 +1,93 @@
-# Stacker
+<p align="center">
+  <img src="docs/images/header.png" alt="Stacker – tuck your menu bar icons into tidy drawers" width="100%">
+</p>
 
-A menu bar drawer for macOS. Put other apps' menu bar icons into **groups**; each group gets one icon of its own in the
-menu bar. Click it to see a native popover with the icons inside. Groups can contain other groups. When an icon inside a
-group changes, the group's menu bar icon temporarily becomes that icon (with a blue dot) so you notice.
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-lightgrey.svg">
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-orange.svg">
+</p>
 
-## Build & run
+**Stacker** is a menu bar drawer for macOS. Put other apps' menu bar icons into **groups**: every group gets one icon of
+its own, and the apps inside it disappear from the bar – completely, with no gap and no `»` overflow button. Click a
+group to open a small native popover with everything inside. Groups can contain other groups.
 
-    Scripts/build_app.sh        # -> build/Stacker.app (ad-hoc signed; set SIGN_IDENTITY for a stable signature)
-    open build/Stacker.app
-    swift test                  # group-tree and change-detection tests
+When something inside a group changes its icon, the group's icon shows it as a small picture-in-picture inset with a
+blue dot, so you still notice what matters without a bar full of icons.
 
-Debug helpers: `Stacker --dump-items`, `Stacker --dump-icons <dir>` (list items / write captured icon PNGs).
+> Built for crowded menu bars, especially notch MacBooks, where macOS silently drops icons it has no room for.
 
-## Permissions
+## Features
 
-| Permission | Used for |
+- **Real hiding.** Grouped apps are switched off in *System Settings → Control Center → Menu Bar → Allow in the Menu Bar*,
+  so they vanish as if they were never there. Stacker switches them back on when you ungroup them or quit.
+- **Drawers that look native.** A system popover with sharp app icons, subgroup tiles and a settings shortcut.
+- **Groups of groups.** Nest as deep as you like; only top-level groups take space in the bar.
+- **Change notifications.** The group keeps the icon you chose and shows the changed app as an inset. Click it to open
+  that app's menu directly. Mute individual apps, and Stacker ignores icons that change constantly (clocks, meters).
+- **Menus open where you expect.** A hidden app's menu drops down under the group icon, not at its old position.
+- **Private by design.** No network access, no analytics. Pictures of icons are processed in memory and never stored.
+- **Documented in the app.** Settings → Help has the whole manual.
+
+## Install
+
+Stacker is built from source for now (macOS 14 or later, Xcode 16+ / Swift 6 toolchain):
+
+```sh
+git clone https://github.com/suxarik/stacker-app.git
+cd stacker-app
+Scripts/build_app.sh               # -> build/Stacker.app
+cp -R build/Stacker.app /Applications/
+open /Applications/Stacker.app
+```
+
+On first launch Stacker asks for two permissions (Settings → General shows their state):
+
+| Permission | Why |
 |---|---|
-| Accessibility | finding other apps' menu bar items, opening them (`AXPress`), flipping their switches in System Settings |
-| Screen Recording | reading the icon pixels for drawers and change detection |
+| **Accessibility** | Find other apps' menu bar items, open their menus, flip their switches in System Settings. |
+| **Screen Recording** | Take a tiny picture of an icon to notice when it changes. |
 
-macOS ties these grants to the code signature; an ad-hoc build may be asked again after each rebuild.
+The build is ad-hoc signed with a stable identifier, so the permissions survive rebuilds. If macOS still shows them as
+missing, remove Stacker from the list with **−**, add `/Applications/Stacker.app` again and relaunch.
 
-## How it works
+## Quick start
 
-Grouped apps leave the menu bar completely – no gap, no `»` – because Stacker turns off their switch in
-**System Settings → Control Center → Menu Bar → Allow in the Menu Bar** (driven through Accessibility; System Settings
-starts in the background and is closed again if Stacker started it).
+1. Open **Settings → Groups**, press **+ → New Group**, pick a name and an icon.
+2. **Add…** the menu bar apps you want tucked away. A few seconds after you close the picker, they leave the bar.
+3. Click the group's icon to open the drawer; click an app to open its menu.
 
-1. Items are found via `AXExtrasMenuBar`; icons are captured from one strip of the display and cut out of the bar
-   background. The picture is taken while the icon is still in the bar, right before it is switched off.
-2. A switched-off app keeps its item in the Accessibility tree, so the drawer opens its menu with `AXPress` without
-   bringing the icon back. Right before an app is switched off, Stacker ⌘-drags its icon next to the group's icon, so the
-   menu opens right under the group icon.
-3. When a grouped app's icon changes, the group's icon keeps its own symbol and shows the changed app's icon as a small
-   picture-in-picture inset with a blue dot. Clicking the group while it shows a changed
-   icon opens that app's own menu directly; ⌥-click or the right-click menu opens the drawer.
-4. Icons that change constantly (clocks, meters, animations) are ignored once they exceed a limit (default: more than 3
-   changes a minute; Settings → Ignore icons that change too often), so the group icon doesn't flicker. Change detection
-   compares a tolerant 64-bit picture hash, not exact pixels.
-5. Drawer tiles show each app's own (sharp) icon by default. The real menu bar glyph can't be read from the app, only
-   photographed from the bar (it is ~16 pt, so it looks soft when enlarged); Settings → Icons in the drawer switches
-   to it. The group icon's picture-in-picture always uses the glyph when it has one.
-6. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
-   touched them are left alone.
+<p align="center">
+  <img src="docs/images/settings-groups.png" alt="Stacker's Groups tab" width="48%">
+  <img src="docs/images/settings-general.png" alt="Stacker's General tab" width="48%">
+</p>
 
-## Known limits (read before relying on it)
+## Documentation
 
-- **Verified on macOS 27 (notch MacBook):** discovery, icon capture, switching a grouped app off (icon vanishes, no `»`),
-  opening a switched-off app's menu through `AXPress`, restore on quit (also via SIGTERM), group icon placement.
-- **Not verified / weak spots:**
-  - Pixel changes of a switched-off icon can't be seen. Stacker watches the text an app exposes (title/tooltip) and,
-    optionally (Settings → Re-check hidden icons), switches icons back on for a few seconds to compare them.
-  - The Control Center switch list is a private UI; a future macOS may change its layout and Stacker would stop hiding
-    (apps then simply stay visible).
-  - If Stacker is force-killed (`kill -9`) or crashes, hidden apps stay off until you start and quit it again or flip
-    them in System Settings.
-- Hiding relies on the app being listed in that System Settings pane; apps that aren't are left visible.
-- Icons over very bright or busy wallpapers can fail extraction; the drawer falls back to the app icon.
+| | |
+|---|---|
+| [User guide](docs/USER_GUIDE.md) | Everything you can do, step by step |
+| [How it works](docs/HOW_IT_WORKS.md) | The hiding trick, icon capture, change detection |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Permissions, apps that won't hide, restoring icons |
+| [Development](docs/DEVELOPMENT.md) | Layout, building, testing, debug switches |
+
+## Known limits
+
+- Developed and tested on **macOS 27** on a notch MacBook. Older versions should work but are untested.
+- The *Allow in the Menu Bar* list is a private part of System Settings. A future macOS may change it; Stacker then
+  simply stops hiding apps and leaves them visible.
+- Items without a switch there (Siri, Spotlight, Wi-Fi, Control Center …) can't be hidden.
+- A hidden icon can't be photographed, so a change that only alters the picture is seen only when you enable
+  *Re-check hidden icons* (Stacker then switches icons back on for a few seconds). Changes to an app's title or tooltip
+  are noticed without that.
+- If Stacker is force-quit or crashes, hidden apps stay off until you start and quit it again (or flip their switches
+  in System Settings).
+
+## Contributing
+
+Issues and pull requests are welcome. Run `swift test` before sending a change; see
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the layout and the debug switches.
+
+## License
+
+[MIT](LICENSE) © 2026 suxarik
