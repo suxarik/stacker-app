@@ -3,9 +3,14 @@ import ApplicationServices
 
 /// Input for other apps' status items. Requires the Accessibility permission.
 enum ItemInteraction {
-    /// Opens the item's menu/popover. `AXPress` is what VoiceOver uses, so every status item supports it.
+    /// Opens the item's menu/popover. `AXPress` is what VoiceOver uses. On recent macOS it often reports
+    /// `cannotComplete` (-25204) even though the menu did open, so only clearly unsupported/invalid results
+    /// count as failure; sending a click after a "failed" press would just close the menu again.
     static func press(_ item: DiscoveredItem) -> Bool {
-        AXUIElementPerformAction(item.element.element, kAXPressAction as CFString) == .success
+        switch AXUIElementPerformAction(item.element.element, kAXPressAction as CFString) {
+        case .success, .cannotComplete: return true
+        default: return false
+        }
     }
 
     static func click(at point: CGPoint) async {

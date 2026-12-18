@@ -3,7 +3,6 @@ import ServiceManagement
 import StackerCore
 
 struct SettingsActions {
-    var arrange: () -> Void
     var requestScreenRecording: () -> Void
     var requestAccessibility: () -> Void
 }
@@ -189,7 +188,7 @@ private struct MemberRow: View {
                 Image(nsImage: info.icon).resizable().frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(live?.displayName ?? info.name)
-                    if live == nil { Text("Not running").font(.caption).foregroundStyle(.secondary) }
+                    if live == nil && !AppInfo.isRunning(owner: key.owner) { Text("Not running").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Button { store.setMuted(key, !muted) } label: {
@@ -277,7 +276,7 @@ private struct GeneralTab: View {
                 )
                 PermissionRow(
                     title: "Accessibility",
-                    detail: "Lets Stacker click hidden icons for you and arrange them with ⌘-drag.",
+                    detail: "Lets Stacker open hidden apps and switch their menu bar icons off and on in System Settings.",
                     granted: model.permissions.accessibility, action: actions.requestAccessibility
                 )
             }
@@ -288,13 +287,12 @@ private struct GeneralTab: View {
                     Text("2 minutes").tag(120.0)
                     Text("Until I open the group").tag(0.0)
                 }
-                Picker("Look for changes in hidden icons", selection: $model.peekSeconds) {
-                    Text("Every 15 seconds").tag(15.0)
-                    Text("Every 30 seconds").tag(30.0)
-                    Text("Every minute").tag(60.0)
+                Picker("Re-check hidden icons", selection: $model.peekSeconds) {
                     Text("Never").tag(0.0)
+                    Text("Every 5 minutes").tag(300.0)
+                    Text("Every 15 minutes").tag(900.0)
                 }
-                Text("Hidden icons aren't drawn anywhere, so Stacker briefly shows them (a fraction of a second) to see whether they changed.")
+                Text("Switched-off icons aren't drawn anywhere. Stacker notices changes in the text an app exposes (title, tooltip). For pictures only, it can briefly switch the icons back on for a few seconds to compare them.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Open Stacker at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
@@ -303,10 +301,8 @@ private struct GeneralTab: View {
                     }
             }
             Section("Menu Bar") {
-                Toggle("Show all grouped icons (setup mode)", isOn: $model.revealAll)
-                Button("Arrange Icons Now", action: actions.arrange)
-                    .disabled(!model.permissions.accessibility)
-                Text("Stacker hides grouped apps by moving them to the left of the ▏divider and collapsing it. If an app won't move on its own, ⌘-drag its icon to the left of the divider while setup mode is on.")
+                Toggle("Show grouped apps in the menu bar again", isOn: $model.revealAll)
+                Text("Stacker hides grouped apps by turning off their switch in System Settings → Control Center → Menu Bar → Allow in the Menu Bar, so they leave no gap and no » behind. Quitting Stacker, or taking an app out of its group, switches the icon back on. System Settings opens briefly in the background when this happens.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let banner = model.banner { Text(banner).font(.caption).foregroundStyle(.orange) }
             }

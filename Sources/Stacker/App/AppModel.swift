@@ -10,7 +10,7 @@ final class AppModel: ObservableObject {
     @Published var unseen: Set<ItemKey> = []
     @Published var discovered: [DiscoveredItem] = []
     @Published var permissions = PermissionState()
-    /// Setup mode: keep every hidden icon visible in the menu bar.
+    /// Setup mode: keep every grouped app in the menu bar.
     @Published var revealAll = false
     @Published var banner: String? { didSet { if let b = banner { NSLog("Stacker banner: %@", b) } } }
     /// 0 = until the group is opened.
@@ -18,7 +18,7 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(flashSeconds, forKey: "flashSeconds") }
     }
 
-    /// How often hidden icons are briefly brought back to look for changes. 0 = never.
+    /// How often switched-off icons are briefly switched back on to look for changes. 0 = never.
     @Published var peekSeconds: Double {
         didSet { UserDefaults.standard.set(peekSeconds, forKey: "peekSeconds") }
     }
@@ -27,7 +27,7 @@ final class AppModel: ObservableObject {
         self.store = store
         let saved = UserDefaults.standard.object(forKey: "flashSeconds") as? Double
         flashSeconds = saved ?? 30
-        peekSeconds = UserDefaults.standard.object(forKey: "peekSeconds") as? Double ?? 30
+        peekSeconds = UserDefaults.standard.object(forKey: "peekSeconds") as? Double ?? 0
     }
 
     func hasUnseen(in group: UUID) -> Bool {

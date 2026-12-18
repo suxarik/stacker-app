@@ -16,33 +16,36 @@ Debug helpers: `Stacker --dump-items`, `Stacker --dump-icons <dir>` (list items 
 
 | Permission | Used for |
 |---|---|
-| Accessibility | finding other apps' menu bar items, opening them (`AXPress`), ⌘-drag arranging |
+| Accessibility | finding other apps' menu bar items, opening them (`AXPress`), flipping their switches in System Settings |
 | Screen Recording | reading the icon pixels for drawers and change detection |
 
 macOS ties these grants to the code signature; an ad-hoc build may be asked again after each rebuild.
 
 ## How it works
 
-macOS has no API to move another app's menu bar icon, so Stacker uses the same trick as Hidden Bar / Ice:
+Grouped apps leave the menu bar completely – no gap, no `»` – because Stacker turns off their switch in
+**System Settings → Control Center → Menu Bar → Allow in the Menu Bar** (driven through Accessibility; System Settings
+starts in the background and is closed again if Stacker started it).
 
-1. A **divider** status item. Collapsing it (10 000 pt wide) pushes everything left of it off-screen.
-2. Grouped apps are ⌘-dragged left of the divider (synthetic events), everything else stays right of it.
-3. Items are found via `AXExtrasMenuBar`; icons are captured from one strip of the display and cut out of the bar background.
-4. Opening a hidden icon: reveal → `AXPress` on the real item → hide again after the next click/keystroke.
-
-If Stacker quits or crashes the divider disappears and every icon comes back.
+1. Items are found via `AXExtrasMenuBar`; icons are captured from one strip of the display and cut out of the bar
+   background. The picture is taken while the icon is still in the bar, right before it is switched off.
+2. A switched-off app keeps its item in the Accessibility tree, so the drawer opens its menu with `AXPress` without
+   bringing the icon back (the menu appears where the icon used to be).
+3. When a grouped app's icon changes, the group's icon shows it (blue dot). Clicking the group while it shows a changed
+   icon opens that app's own menu directly; ⌥-click or the right-click menu opens the drawer.
+4. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
+   touched them are left alone.
 
 ## Known limits (read before relying on it)
 
-- **Verified on a real macOS 27 menu bar (notch MacBook, 9 icons):** item discovery, icon capture/extraction (7 of 9 clean
-  on a busy wallpaper), UI, synthetic ⌘-drag of third-party items (short and long moves), and one end-to-end arrange where
-  a grouped app (OrbStack) was dragged into the hidden zone and came back when Stacker quit.
-- **Not verified:** the collapse/hide cycle and reveal-and-open. On the test bar Stacker's divider ended up off-screen
-  (the bar was already full), so Stacker correctly refused to collapse and showed a "menu bar too full" message. Those two
-  steps need a bar with room for Stacker's items (divider ≈ 8 pt plus one icon per group).
-- Safety: Stacker only collapses after an arrange pass verified the divider is on-screen and every grouped app is left of
-  it; otherwise everything stays visible.
-- Hidden icons cannot be captured, so changes to them are detected through Accessibility text (title/tooltip) only;
-  pixel-level change detection works while an icon is visible.
-- A crowded menu bar (notch Macs) can push the divider off-screen; Stacker then refuses to collapse and says so.
+- **Verified on macOS 27 (notch MacBook):** discovery, icon capture, switching a grouped app off (icon vanishes, no `»`),
+  opening a switched-off app's menu through `AXPress`, restore on quit (also via SIGTERM), group icon placement.
+- **Not verified / weak spots:**
+  - Pixel changes of a switched-off icon can't be seen. Stacker watches the text an app exposes (title/tooltip) and,
+    optionally (Settings → Re-check hidden icons), switches icons back on for a few seconds to compare them.
+  - The Control Center switch list is a private UI; a future macOS may change its layout and Stacker would stop hiding
+    (apps then simply stay visible).
+  - If Stacker is force-killed (`kill -9`) or crashes, hidden apps stay off until you start and quit it again or flip
+    them in System Settings.
+- Hiding relies on the app being listed in that System Settings pane; apps that aren't are left visible.
 - Icons over very bright or busy wallpapers can fail extraction; the drawer falls back to the app icon.

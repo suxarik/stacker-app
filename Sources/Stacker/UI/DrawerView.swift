@@ -99,7 +99,7 @@ struct DrawerView: View {
         return Tile(
             title: name,
             badge: model.unseen.contains(key),
-            dimmed: live == nil,
+            dimmed: live == nil && !AppInfo.isRunning(owner: key.owner),
             action: { actions.activate(key) }
         ) {
             IconImage(snapshot: model.snapshots[key], fallback: info.icon, maxSize: CGSize(width: 40, height: 26))

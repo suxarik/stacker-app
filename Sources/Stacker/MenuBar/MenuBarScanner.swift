@@ -46,17 +46,20 @@ struct DiscoveredItem: Identifiable, Hashable {
 enum MenuBarScanner {
     /// Apps that had no menu bar items; skipped for a while because probing them over IPC is the slow part.
     private static var noExtras: [pid_t: Date] = [:]
+    /// Apps that have ever shown an item. A hidden app exposes none, so it must never be skipped.
+    private static var everHadItems = Set<pid_t>()
     private static let lock = NSLock()
     private static let recheckAfter: TimeInterval = 20
 
     private static func recentlyEmpty(_ pid: pid_t) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        if everHadItems.contains(pid) { return false }
         if let t = noExtras[pid], Date().timeIntervalSince(t) < recheckAfter { return true }
         return false
     }
 
     private static func markEmpty(_ pid: pid_t) { lock.lock(); noExtras[pid] = Date(); lock.unlock() }
-    private static func markActive(_ pid: pid_t) { lock.lock(); noExtras[pid] = nil; lock.unlock() }
+    private static func markActive(_ pid: pid_t) { lock.lock(); noExtras[pid] = nil; everHadItems.insert(pid); lock.unlock() }
 
     static func scan(excluding ownPID: pid_t = getpid(), includeSystem: Bool = false) -> [DiscoveredItem] {
         guard AXIsProcessTrusted() else { return [] }
@@ -111,6 +114,11 @@ enum MenuBarScanner {
 
 /// Name + icon for an app given only its owner string (bundle id or process name).
 enum AppInfo {
+    /// Hidden icons aren't listed by Accessibility, so 'is it there?' is answered by the app being alive.
+    static func isRunning(owner: String) -> Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == owner || $0.localizedName == owner }
+    }
+
     private static var cache: [String: (name: String, icon: NSImage)] = [:]
 
     static func resolve(owner: String) -> (name: String, icon: NSImage) {
