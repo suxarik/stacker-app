@@ -32,6 +32,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var reconcileTask: Task<Void, Never>?
     private var reconcileDirty = false
     private var lastReconcile = Date.distantPast
+    private var lastTreeChange = Date.distantPast
     private var failedUntil: [String: Date] = [:]
     private var peeking = false
     private var sigterm: DispatchSourceSignal?
@@ -56,6 +57,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         sigterm?.setEventHandler { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
         sigterm?.resume()
         hiddenByUs = UserDefaults.standard.dictionary(forKey: "hiddenByUs") as? [String: String] ?? [:]
+        confirmedOff = Set(hiddenByUs.keys)   // switched off by an earlier run: their icons aren't drawn, don't capture them
 
         let actions = DrawerActions(
             activate: { [weak self] key in self?.activate(key) },
@@ -129,7 +131,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Icons of switched-off apps aren't drawn anywhere (their Accessibility frame is stale), so only
         // apps that are still in the bar are captured.
         let targets = items.filter { assigned.contains($0.key) }
-        let visible = targets.filter { !confirmedOff.contains($0.key.owner) }
+        // A switched-off app's Accessibility frame is stale and may sit on top of another icon (or Stacker's own), so
+        // anything overlapping another item is skipped as well – capturing it would photograph the wrong icon.
+        let visible = targets.filter { t in
+            !confirmedOff.contains(t.key.owner)
+                && !items.contains { $0.key != t.key && $0.frame.intersection(t.frame).width > 4 && $0.frame.intersection(t.frame).height > 4 }
+        }
         var changed = visible.isEmpty ? [] : await captureAndDetect(items: items, targets: visible)
 
         // Switched-off apps: fall back to whatever text they expose (title, tooltip…).
@@ -268,6 +275,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: Structure changes
 
     private func treeChanged(_ tree: GroupTree) {
+        lastTreeChange = Date()
         let top = tree.topLevel
         if top.map(\.id) != topLevelSignature {
             topLevelSignature = top.map(\.id)
@@ -298,6 +306,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         return pending.union(restore)
     }
 
+    /// Hiding drags icons around with the mouse and starts System Settings, either of which would dismiss the Add
+    /// popover the user is picking apps in. So wait until a Stacker popover is closed and the last edit is a moment old.
+    private func waitUntilUserIsDone() async {
+        func popoverOpen() -> Bool {
+            NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        }
+        while !Task.isCancelled, popoverOpen() || Date().timeIntervalSince(lastTreeChange) < 4 {
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+    }
+
     /// An app can be running with its icon pushed out of the bar (no Accessibility item), so ask the system too.
     private func runningOwners(_ items: [DiscoveredItem]) -> Set<String> {
         Set(items.map(\.key.owner)).union(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
@@ -317,6 +336,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func reconcile() async {
         guard model.permissions.accessibility, !peeking else { return }
+        await waitUntilUserIsDone()
         lastReconcile = Date()
         let items = model.discovered
         let running = runningOwners(items)
