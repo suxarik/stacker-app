@@ -80,6 +80,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
         }
 
+        if ProcessInfo.processInfo.environment["STACKER_DEBUG_FLASH"] == "1" {   // test hook: pretend the first grouped app changed
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                guard let self, let key = self.store.tree.assignedItems.first else { return }
+                self.flash(key)
+            }
+        }
+
         // First run (or missing permissions): open settings so the user can get going.
         if store.tree.groups.isEmpty || !model.permissions.all {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.openSettings() }
@@ -319,6 +326,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
         }
 
+        // A switched-off app's menu opens where its icon last was, so park the icon next to the group's own icon first.
+        if !toDisable.isEmpty { await parkNextToGroups(owners: toDisable) }
+
         var request: [String: Bool] = [:]
         var nameOf: [String: String] = [:]
         for owner in toDisable { let n = AppInfo.resolve(owner: owner).name; request[n] = false; nameOf[owner] = n }
@@ -349,6 +359,29 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
         }
         UserDefaults.standard.set(hiddenByUs, forKey: "hiddenByUs")
+    }
+
+    /// ⌘-drags each visible icon of `owners` to just left of its group's bar icon, so that after the app is switched
+    /// off, its menu (anchored at the icon's last position) opens under the Stacker group icon.
+    private func parkNextToGroups(owners: Set<String>) async {
+        for owner in owners {
+            let keys = store.tree.assignedItems.filter { $0.owner == owner }
+            for key in keys {
+                guard NSEvent.pressedMouseButtons == 0, !drawer.isShown,
+                      let top = store.tree.topLevelGroup(containing: key),
+                      let group = status.groupFrame(for: top), group.minX > 0 else { continue }
+                for attempt in 0..<2 {
+                    let items = await Task.detached { MenuBarScanner.scan() }.value
+                    guard let item = items.first(where: { $0.key == key && $0.isOnScreen }),
+                          let group = status.groupFrame(for: top), group.minX > 0 else { break }
+                    if abs(item.frame.maxX - group.minX) < 8 { break }   // already parked
+                    NSLog("Stacker: parking %@ next to its group icon (try %d)", item.displayName, attempt + 1)
+                    await ItemInteraction.commandDrag(from: CGPoint(x: item.frame.midX, y: item.frame.midY),
+                                                      to: CGPoint(x: group.minX + 2, y: group.midY))
+                    try? await Task.sleep(for: .milliseconds(900))
+                }
+            }
+        }
     }
 
     // MARK: Opening a hidden app

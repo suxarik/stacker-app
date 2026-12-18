@@ -86,7 +86,7 @@ final class StatusItemsManager: NSObject {
     func setIcon(for group: UUID, image: ItemSnapshot?) {
         guard let button = groupItems[group]?.button else { return }
         if let image {
-            button.image = Self.flashImage(image)
+            button.image = Self.pipImage(base: Self.symbol(groupSymbols[group] ?? "square.stack.3d.up.fill", 15, groupNames[group]), snap: image)
         } else {
             button.image = Self.symbol(groupSymbols[group] ?? "square.stack.3d.up.fill", 15, groupNames[group])
         }
@@ -102,30 +102,51 @@ final class StatusItemsManager: NSObject {
         return img
     }
 
-    private static func flashImage(_ snap: ItemSnapshot) -> NSImage {
-        let src = snap.image
-        let maxH: CGFloat = 16, maxW: CGFloat = 30
-        let k = min(maxH / max(src.size.height, 1), maxW / max(src.size.width, 1), 1.5)
-        let iconSize = NSSize(width: src.size.width * k, height: src.size.height * k)
-        let canvas = NSSize(width: iconSize.width + 4, height: 18)
+    /// Picture-in-picture: the group's own symbol stays where the user expects it, and the changed app's icon sits
+    /// in a small inset at the lower right (with a dot), so the group is still easy to find while it signals.
+    private static func pipImage(base: NSImage?, snap: ItemSnapshot) -> NSImage {
+        let canvas = NSSize(width: 29, height: 20)
         return NSImage(size: canvas, flipped: false) { rect in
-            let iconRect = NSRect(x: 0, y: (rect.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-            if snap.isTemplate {
-                let tinted = NSImage(size: iconSize, flipped: false) { r in
-                    src.draw(in: r)
-                    NSColor.labelColor.set()
-                    r.fill(using: .sourceAtop)
-                    return true
-                }
-                tinted.draw(in: iconRect)
-            } else {
-                src.draw(in: iconRect)
+            if let base {
+                let k = min(15 / max(base.size.width, 1), 15 / max(base.size.height, 1))
+                let size = NSSize(width: base.size.width * k, height: base.size.height * k)
+                tinted(base, size).draw(in: NSRect(x: 0, y: rect.height - size.height - 1, width: size.width, height: size.height))
             }
-            let dot = NSRect(x: rect.width - 6, y: rect.height - 6, width: 6, height: 6)
+            let chip = NSRect(x: 11, y: 0, width: 17, height: 13)
+            let path = NSBezierPath(roundedRect: chip, xRadius: 3.5, yRadius: 3.5)
+            NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
+            path.fill()
+            NSColor.labelColor.withAlphaComponent(0.45).setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+            let src = snap.image
+            let inner = chip.insetBy(dx: 2, dy: 1.5)
+            let k = min(inner.width / max(src.size.width, 1), inner.height / max(src.size.height, 1))
+            let size = NSSize(width: src.size.width * k, height: src.size.height * k)
+            let target = NSRect(x: inner.midX - size.width / 2, y: inner.midY - size.height / 2, width: size.width, height: size.height)
+            (snap.isTemplate ? tinted(src, size) : src).draw(in: target)
+            let dot = NSRect(x: rect.width - 7, y: rect.height - 7, width: 6, height: 6)
             NSColor.systemBlue.setFill()
             NSBezierPath(ovalIn: dot).fill()
             return true
         }
+    }
+
+    private static func tinted(_ image: NSImage, _ size: NSSize) -> NSImage {
+        NSImage(size: size, flipped: false) { r in
+            image.draw(in: r)
+            NSColor.labelColor.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+    }
+
+    // MARK: Geometry
+
+    /// A group's bar icon in global top-left coordinates (the space Accessibility frames use).
+    func groupFrame(for id: UUID) -> CGRect? {
+        guard let f = groupItems[id]?.button?.window?.frame, let primary = NSScreen.screens.first else { return nil }
+        return CGRect(x: f.minX, y: primary.frame.height - f.maxY, width: f.width, height: f.height)
     }
 
     // MARK: Actions

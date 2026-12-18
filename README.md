@@ -30,8 +30,10 @@ starts in the background and is closed again if Stacker started it).
 1. Items are found via `AXExtrasMenuBar`; icons are captured from one strip of the display and cut out of the bar
    background. The picture is taken while the icon is still in the bar, right before it is switched off.
 2. A switched-off app keeps its item in the Accessibility tree, so the drawer opens its menu with `AXPress` without
-   bringing the icon back (the menu appears where the icon used to be).
-3. When a grouped app's icon changes, the group's icon shows it (blue dot). Clicking the group while it shows a changed
+   bringing the icon back. Right before an app is switched off, Stacker ⌘-drags its icon next to the group's icon, so the
+   menu opens right under the group icon.
+3. When a grouped app's icon changes, the group's icon keeps its own symbol and shows the changed app's icon as a small
+   picture-in-picture inset with a blue dot. Clicking the group while it shows a changed
    icon opens that app's own menu directly; ⌥-click or the right-click menu opens the drawer.
 4. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
    touched them are left alone.
