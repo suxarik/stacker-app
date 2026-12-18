@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:project-stacker}",
+            "name": "Debug Stacker",
+            "target": "Stacker",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Stacker"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:project-stacker}",
+            "name": "Release Stacker",
+            "target": "Stacker",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Stacker"
+        }
+    ]
+}

@@ -9,3 +9,4 @@ dist/
 *.app
 *.icns
 *.iconset/
+*.log
