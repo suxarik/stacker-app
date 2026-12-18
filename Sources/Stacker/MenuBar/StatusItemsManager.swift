@@ -40,6 +40,21 @@ final class StatusItemsManager: NSObject {
         }
     }
 
+    /// Applies edited names/symbols to the existing items; returns the groups whose look changed.
+    @discardableResult
+    func update(groups: [ItemGroup]) -> Set<UUID> {
+        var changed: Set<UUID> = []
+        for g in groups where groupItems[g.id] != nil {
+            if groupSymbols[g.id] != g.symbol || groupNames[g.id] != g.name {
+                groupSymbols[g.id] = g.symbol
+                groupNames[g.id] = g.name
+                setIcon(for: g.id, image: nil)
+                changed.insert(g.id)
+            }
+        }
+        return changed
+    }
+
     private func teardown() {
         for item in groupItems.values { NSStatusBar.system.removeStatusItem(item) }
         groupItems.removeAll()

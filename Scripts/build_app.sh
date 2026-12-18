@@ -20,5 +20,11 @@ cp "$BIN" "$APP/Contents/MacOS/Stacker"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 swift Scripts/make_icon.swift "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$APP"
+# Ad-hoc signatures normally pin the grant to the exact build (cdhash), so macOS forgets Screen Recording /
+# Accessibility after every rebuild. A designated requirement based on the bundle id keeps the grant across rebuilds.
+if [[ -z "${SIGN_IDENTITY:-}" ]]; then
+  codesign --force --options runtime --sign - -r='designated => identifier "app.stacker.Stacker"' "$APP"
+else
+  codesign --force --options runtime --sign "$SIGN_IDENTITY" "$APP"
+fi
 echo "Built $APP"

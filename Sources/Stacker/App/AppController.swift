@@ -246,10 +246,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func refreshAllIcons() {
-        for g in store.tree.topLevel { status.setIcon(for: g.id, image: nil) }
-    }
-
     // MARK: Structure changes
 
     private func treeChanged(_ tree: GroupTree) {
@@ -258,7 +254,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             topLevelSignature = top.map(\.id)
             status.rebuild(groups: top)
         } else {
-            refreshAllIcons()   // name / symbol edits
+            for id in status.update(groups: top) {   // name / symbol edits
+                flashTasks[id]?.cancel()
+                flashedKey[id] = nil
+            }
         }
         requestReconcile()
     }
