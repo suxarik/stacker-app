@@ -21,6 +21,12 @@ struct DrawerView: View {
                     grid(group)
                         .id(group.id)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97)), removal: .opacity))
+                    if let banner = model.banner {
+                        Label(banner, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding(14)
                 .frame(width: width(for: group))

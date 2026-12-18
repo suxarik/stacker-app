@@ -33,11 +33,18 @@ final class StatusItemsManager: NSObject {
         teardown()
         lastRebuild = Date()
 
-        // Display order, left → right: divider, menu, g1 … gn. macOS ignores (or misreads) preferred-position
-        // hints on recent releases, so we rely on creation order (a new item lands left of existing ones)
-        // and verify the result at runtime (`isOrderValid`).
+        // Preferred positions are ordinal on current macOS: 1 = right next to Control Center, 2 = next one left…
+        // Groups and the divider start at the right edge (always on-screen); arranging drags the divider left.
+        // Layout, left → right: divider, g1 … gn, (menu), system items.
         let n = groups.count
-        _ = n
+        var positions: [String: Double] = [:]
+        if groups.isEmpty { positions["stacker.menu"] = 1 }
+        for (i, g) in groups.enumerated() { positions[Self.name(for: g.id)] = Double(n - i) }
+        positions["stacker.divider"] = Double(n + 1)
+        for (name, pos) in positions {
+            UserDefaults.standard.set(pos, forKey: "NSStatusItem Preferred Position \(name)")
+            UserDefaults.standard.set(true, forKey: "NSStatusItem Visible \(name)")
+        }
 
         // Create right-most first.
         for g in groups.reversed() {
@@ -132,7 +139,15 @@ final class StatusItemsManager: NSObject {
     }
 
     /// Divider + group items + (menu item when there are no groups).
-    var expectedItemCount: Int { (divider == nil ? 0 : 1) + groupItems.count + (menuItem == nil ? 0 : 1) }
+    var expectedItemCount: Int {
+        (divider?.isVisible == true ? 1 : 0) + groupItems.values.filter(\.isVisible).count + (menuItem?.isVisible == true ? 1 : 0)
+    }
+
+    /// Temporarily frees menu bar room while arranging.
+    func setGroupItemsVisible(_ visible: Bool) {
+        for item in groupItems.values { item.isVisible = visible }
+        menuItem?.isVisible = visible
+    }
 
     var canRebuildNow: Bool { Date().timeIntervalSince(lastRebuild) > 5 }
 

@@ -18,10 +18,16 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(flashSeconds, forKey: "flashSeconds") }
     }
 
+    /// How often hidden icons are briefly brought back to look for changes. 0 = never.
+    @Published var peekSeconds: Double {
+        didSet { UserDefaults.standard.set(peekSeconds, forKey: "peekSeconds") }
+    }
+
     init(store: GroupStore) {
         self.store = store
         let saved = UserDefaults.standard.object(forKey: "flashSeconds") as? Double
         flashSeconds = saved ?? 30
+        peekSeconds = UserDefaults.standard.object(forKey: "peekSeconds") as? Double ?? 30
     }
 
     func hasUnseen(in group: UUID) -> Bool {

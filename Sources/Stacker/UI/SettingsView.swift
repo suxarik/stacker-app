@@ -288,6 +288,14 @@ private struct GeneralTab: View {
                     Text("2 minutes").tag(120.0)
                     Text("Until I open the group").tag(0.0)
                 }
+                Picker("Look for changes in hidden icons", selection: $model.peekSeconds) {
+                    Text("Every 15 seconds").tag(15.0)
+                    Text("Every 30 seconds").tag(30.0)
+                    Text("Every minute").tag(60.0)
+                    Text("Never").tag(0.0)
+                }
+                Text("Hidden icons aren't drawn anywhere, so Stacker briefly shows them (a fraction of a second) to see whether they changed.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Open Stacker at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
                         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }

@@ -36,6 +36,8 @@ final class DrawerPresenter: NSObject, NSPopoverDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
+    var isShown: Bool { popover.isShown }
+
     func close() { if popover.isShown { popover.performClose(nil) } }
 
     func popoverDidClose(_ notification: Notification) { current = nil }
