@@ -297,6 +297,12 @@ private struct GeneralTab: View {
                     Text("2 minutes").tag(120.0)
                     Text("Until I open the group").tag(0.0)
                 }
+                Picker("Icons in the drawer", selection: $model.drawerGlyphs) {
+                    Text("App icon").tag(false)
+                    Text("Menu bar glyph").tag(true)
+                }
+                Text("The app icon is sharp. The menu bar glyph is what the app really shows in the bar, but it is tiny and can only be read from a screenshot, so it looks soft when enlarged.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Ignore icons that change too often", selection: $model.noisyLimit) {
                     Text("Never ignore").tag(0)
                     Text("More than 2 changes a minute").tag(2)

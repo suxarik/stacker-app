@@ -117,7 +117,7 @@ struct DrawerView: View {
             dimmed: live == nil && !AppInfo.isRunning(owner: key.owner),
             action: { actions.activate(key) }
         ) {
-            IconImage(snapshot: model.snapshots[key], fallback: info.icon, maxSize: CGSize(width: 40, height: 26))
+            IconImage(snapshot: model.snapshots[key], fallback: info.icon, maxSize: CGSize(width: 40, height: 26), preferGlyph: model.drawerGlyphs)
         }
         .contextMenu {
             Button("Open") { actions.activate(key) }
@@ -143,7 +143,7 @@ struct DrawerView: View {
                 LazyVGrid(columns: [GridItem(.fixed(20), spacing: 4), GridItem(.fixed(20), spacing: 4)], spacing: 4) {
                     ForEach(preview, id: \.self) { key in
                         IconImage(snapshot: model.snapshots[key], fallback: AppInfo.resolve(owner: key.owner).icon,
-                                  maxSize: CGSize(width: 20, height: 14))
+                                  maxSize: CGSize(width: 20, height: 14), preferGlyph: model.drawerGlyphs)
                             .frame(width: 20, height: 14)
                     }
                 }
@@ -218,9 +218,11 @@ struct IconImage: View {
     let snapshot: ItemSnapshot?
     let fallback: NSImage?
     let maxSize: CGSize
+    /// Off (default): the app's own high-resolution icon. On: the captured menu bar glyph, which is only ~16 pt in the bar.
+    var preferGlyph = false
 
     var body: some View {
-        if let snapshot {
+        if preferGlyph, let snapshot {
             let s = fitted(snapshot.image.size, cap: 1.4)
             Image(nsImage: snapshot.image)
                 .renderingMode(snapshot.isTemplate ? .template : .original)
@@ -228,7 +230,7 @@ struct IconImage: View {
                 .foregroundStyle(.primary)
                 .frame(width: s.width, height: s.height)
         } else if let fallback {
-            let s = fitted(CGSize(width: 32, height: 32), cap: 1)
+            let s = fitted(CGSize(width: 40, height: 40), cap: 1)
             Image(nsImage: fallback).resizable().interpolation(.high).frame(width: s.width, height: s.height)
         } else {
             Image(systemName: "app.dashed").foregroundStyle(.secondary)

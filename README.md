@@ -38,7 +38,10 @@ starts in the background and is closed again if Stacker started it).
 4. Icons that change constantly (clocks, meters, animations) are ignored once they exceed a limit (default: more than 3
    changes a minute; Settings → Ignore icons that change too often), so the group icon doesn't flicker. Change detection
    compares a tolerant 64-bit picture hash, not exact pixels.
-5. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
+5. Drawer tiles show each app's own (sharp) icon by default. The real menu bar glyph can't be read from the app, only
+   photographed from the bar (it is ~16 pt, so it looks soft when enlarged); Settings → Icons in the drawer switches
+   to it. The group icon's picture-in-picture always uses the glyph when it has one.
+6. Quitting Stacker (menu, ⌘Q, `kill`) switches everything it hid back on. Apps that were already off before Stacker
    touched them are left alone.
 
 ## Known limits (read before relying on it)

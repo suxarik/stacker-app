@@ -25,6 +25,11 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(peekSeconds, forKey: "peekSeconds") }
     }
 
+    /// Drawer tiles show the captured menu bar glyph instead of the app's own icon.
+    @Published var drawerGlyphs: Bool {
+        didSet { UserDefaults.standard.set(drawerGlyphs, forKey: "drawerGlyphs") }
+    }
+
     /// An app that changes more often than this many times a minute stops changing the group icon. 0 = no limit.
     @Published var noisyLimit: Int {
         didSet { UserDefaults.standard.set(noisyLimit, forKey: "noisyLimit") }
@@ -34,6 +39,7 @@ final class AppModel: ObservableObject {
         self.store = store
         let saved = UserDefaults.standard.object(forKey: "flashSeconds") as? Double
         flashSeconds = saved ?? 30
+        drawerGlyphs = UserDefaults.standard.bool(forKey: "drawerGlyphs")
         noisyLimit = UserDefaults.standard.object(forKey: "noisyLimit") as? Int ?? 3
         peekSeconds = UserDefaults.standard.object(forKey: "peekSeconds") as? Double ?? 0
     }
