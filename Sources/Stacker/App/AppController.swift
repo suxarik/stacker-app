@@ -501,6 +501,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
+        let help = NSMenuItem(title: "Help…", action: #selector(menuHelp), keyEquivalent: "")
+        help.target = self
+        menu.addItem(help)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Stacker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
@@ -512,6 +515,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
     @objc private func menuToggleReveal() { model.revealAll.toggle() }
     @objc private func menuSettings() { openSettings() }
+    @objc private func menuHelp() { model.settingsTab = .help; openSettings() }
 
     func openSettings() {
         drawer?.close()

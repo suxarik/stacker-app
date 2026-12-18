@@ -2,6 +2,8 @@ import AppKit
 import Combine
 import StackerCore
 
+enum SettingsTab: Hashable { case groups, general, help }
+
 @MainActor
 final class AppModel: ObservableObject {
     let store: GroupStore
@@ -13,6 +15,7 @@ final class AppModel: ObservableObject {
     /// Setup mode: keep every grouped app in the menu bar.
     @Published var revealAll = false
     /// Grouped apps (bundle ids) that System Settings has no "Allow in the Menu Bar" switch for.
+    @Published var settingsTab: SettingsTab = .groups
     @Published var noSwitch: Set<String> = []
     @Published var banner: String? { didSet { if let b = banner { NSLog("Stacker banner: %@", b) } } }
     /// 0 = until the group is opened.

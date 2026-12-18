@@ -13,11 +13,16 @@ struct SettingsView: View {
     let actions: SettingsActions
 
     var body: some View {
-        TabView {
+        TabView(selection: $model.settingsTab) {
             GroupsTab(model: model, store: store)
                 .tabItem { Label("Groups", systemImage: "square.stack.3d.up") }
+                .tag(SettingsTab.groups)
             GeneralTab(model: model, actions: actions)
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            HelpView()
+                .tabItem { Label("Help", systemImage: "questionmark.circle") }
+                .tag(SettingsTab.help)
         }
         .frame(minWidth: 780, minHeight: 540)
     }
