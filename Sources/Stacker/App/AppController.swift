@@ -35,6 +35,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var reconcileDirty = false
     private var lastReconcile = Date.distantPast
     private var lastTreeChange = Date.distantPast
+    private var lastLayout: [ItemKey: CGRect] = [:]
     private var failedUntil: [String: Date] = [:]
     private var peeking = false
     private var sigterm: DispatchSourceSignal?
@@ -138,7 +139,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         let targets = items.filter { assigned.contains($0.key) }
         // A switched-off app's Accessibility frame is stale and may sit on top of another icon (or Stacker's own), so
         // anything overlapping another item is skipped as well – capturing it would photograph the wrong icon.
-        let visible = targets.filter { t in
+        // Icons slide around while the bar rearranges (an app launching, Stacker's own items appearing, parking), and a
+        // capture taken mid-slide is clipped or shows a neighbour. Only photograph a layout that held still since last tick.
+        let layout = Dictionary(items.map { ($0.key, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let layoutStable = layout == lastLayout
+        lastLayout = layout
+        let visible = !layoutStable ? [] : targets.filter { t in
             !confirmedOff.contains(t.key.owner) && !assumedOff.contains(t.key.owner)
                 && !items.contains { $0.key != t.key && $0.frame.intersection(t.frame).width > 4 && $0.frame.intersection(t.frame).height > 4 }
         }
@@ -169,6 +175,21 @@ final class AppController: NSObject, NSApplicationDelegate {
             latest = await Task.detached { MenuBarScanner.scan() }.value
             let current = Dictionary(latest.filter { keys.contains($0.key) && $0.isOnScreen }.map { ($0.key, $0.frame) }, uniquingKeysWith: { a, _ in a })
             if current.count == keys.count, current == previous { return latest }
+            previous = current
+        }
+        return latest
+    }
+
+    /// Like `waitForStableItems` but tolerant of items that never become visible (overflowed apps): gives up after a while.
+    private func waitUntilStill(_ keys: Set<ItemKey>) async -> [DiscoveredItem] {
+        var previous: [ItemKey: CGRect] = [:]
+        var latest: [DiscoveredItem] = []
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(250))
+            latest = await Task.detached { MenuBarScanner.scan() }.value
+            let current = Dictionary(latest.map { ($0.key, $0.frame) }, uniquingKeysWith: { a, _ in a })
+            let mine = current.filter { keys.contains($0.key) }
+            if !mine.isEmpty, current == previous { return latest }
             previous = current
         }
         return latest
@@ -366,6 +387,13 @@ final class AppController: NSObject, NSApplicationDelegate {
                 if !missing { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
+        }
+
+        // One careful picture per app, once its icon has stopped moving.
+        if !toDisable.isEmpty, model.permissions.screenRecording {
+            let keys = Set(store.tree.assignedItems.filter { toDisable.contains($0.owner) })
+            let settled = await waitUntilStill(keys)
+            _ = await captureAndDetect(items: settled, targets: settled.filter { keys.contains($0.key) && $0.isOnScreen })
         }
 
         // A switched-off app's menu opens where its icon last was, so park the icon next to the group's own icon first.

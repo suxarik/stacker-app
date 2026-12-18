@@ -93,6 +93,7 @@ enum IconProcessing {
 
         // Drop specks: connected blobs of strong alpha smaller than a few pixels are wallpaper noise.
         var seen = [Bool](repeating: false, count: w * h)
+        var clipped = false
         for start in 0..<(w * h) where !seen[start] && out[start * 4 + 3] > 77 {
             var stack = [start], blob: [Int] = []
             seen[start] = true
@@ -108,8 +109,21 @@ enum IconProcessing {
             }
             if blob.count < max(6, (w * h) / 200) {
                 for p in blob { for c in 0..<4 { out[p * 4 + c] = 0 } }
+                continue
+            }
+            // Ink on the crop's left/right edge belongs to a neighbouring icon (thin sliver) or means the glyph itself
+            // is cut off (the crop and the icon were out of step while the bar was rearranging).
+            let xs = blob.map { $0 % w }
+            let bx0 = xs.min() ?? 0, bx1 = xs.max() ?? 0
+            if bx0 == 0 || bx1 == w - 1 {
+                if bx1 - bx0 + 1 < w * 2 / 5 {
+                    for p in blob { for c in 0..<4 { out[p * 4 + c] = 0 } }
+                } else {
+                    clipped = true
+                }
             }
         }
+        if clipped { return nil }
         for y in 0..<h {
             for x in 0..<w where out[(y * w + x) * 4 + 3] > 77 {
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
