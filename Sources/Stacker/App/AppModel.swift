@@ -16,6 +16,8 @@ final class AppModel: ObservableObject {
     @Published var revealAll = false
     /// Grouped apps (bundle ids) that System Settings has no "Allow in the Menu Bar" switch for.
     @Published var settingsTab: SettingsTab = .groups
+    /// Per-app problems from opening a hidden app (bundle id → message), shown only in the group that holds it.
+    @Published var itemErrors: [String: String] = [:]
     @Published var noSwitch: Set<String> = []
     @Published var banner: String? { didSet { if let b = banner { NSLog("Stacker banner: %@", b) } } }
     /// 0 = until the group is opened.

@@ -53,6 +53,8 @@ struct DrawerView: View {
         if !names.isEmpty {
             out.append("\(names.joined(separator: ", ")) can't be hidden (no switch in System Settings) and stays in the menu bar.")
         }
+        let owners = Set(tree.allItems(in: group.id).map(\.owner))
+        out += model.itemErrors.filter { owners.contains($0.key) }.sorted { $0.key < $1.key }.map(\.value)
         if let banner = model.banner { out.append(banner) }
         return out
     }

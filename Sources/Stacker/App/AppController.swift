@@ -36,6 +36,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var lastReconcile = Date.distantPast
     private var lastTreeChange = Date.distantPast
     private var lastLayout: [ItemKey: CGRect] = [:]
+    /// Apps that remove their menu bar item entirely when switched off: switched back on for a moment so they can be opened.
+    private var temporarilyShown: Set<String> = []
+    private var rehideMonitor: Any?
     private var failedUntil: [String: Date] = [:]
     private var peeking = false
     private var sigterm: DispatchSourceSignal?
@@ -319,7 +322,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: Hiding / showing apps
 
     private func wantedHidden() -> Set<String> {
-        model.revealAll ? [] : Set(store.tree.assignedItems.map(\.owner))
+        model.revealAll ? [] : Set(store.tree.assignedItems.map(\.owner)).subtracting(temporarilyShown)
     }
 
     /// Running grouped apps that still have their icon in the bar.
@@ -368,7 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func reconcile() async {
         guard model.permissions.accessibility, !peeking else { return }
-        await waitUntilUserIsDone()
+        if temporarilyShown.isEmpty { await waitUntilUserIsDone() }   // the user asked for this one: no waiting
         lastReconcile = Date()
         let items = model.discovered
         let running = runningOwners(items)
@@ -376,7 +379,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         let toDisable = wanted.intersection(running).subtracting(confirmedOff)
             .filter { (failedUntil[$0] ?? .distantPast) < Date() }
-        let toEnable = Set(hiddenByUs.keys).subtracting(wanted)
+        let toEnable = Set(hiddenByUs.keys).subtracting(wanted).union(temporarilyShown)
             .filter { (failedUntil[$0] ?? .distantPast) < Date() }
         guard !toDisable.isEmpty || !toEnable.isEmpty else { return }
 
@@ -473,14 +476,70 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Hidden apps keep their menu bar item in the Accessibility tree, so pressing it opens the app's menu
     /// without bringing the icon back.
     private func openItem(_ key: ItemKey) async {
-        let items = await Task.detached { MenuBarScanner.scan() }.value
-        guard let target = items.first(where: { $0.key == key }) ?? model.discovered.first(where: { $0.key == key }) else {
-            model.banner = "Couldn't reach that app's menu bar item. Is it running?"
+        model.itemErrors[key.owner] = nil
+        let name = AppInfo.resolve(owner: key.owner).name
+        var target = await Task.detached { MenuBarScanner.scan() }.value.first { $0.key == key }
+        NSLog("Stacker: open %@ – item found: %d", key.description, target == nil ? 0 : 1)
+
+        // Some apps (Vorssaint, …) remove their menu bar item completely when switched off. Show the icon again just
+        // long enough to open the menu, park it by the group icon, and hide it again afterwards.
+        if target == nil {
+            guard NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == key.owner }) else {
+                setItemError(key.owner, "\(name) isn't running.")
+                return
+            }
+            temporarilyShown.insert(key.owner)
+            confirmedOff.remove(key.owner)
+            assumedOff.remove(key.owner)
+            requestReconcile()
+            for _ in 0..<45 {
+                try? await Task.sleep(for: .milliseconds(300))
+                target = await Task.detached { MenuBarScanner.scan() }.value.first { $0.key == key && $0.isOnScreen }
+                if target != nil { break }
+            }
+            NSLog("Stacker: temporary reveal of %@: item appeared: %d, on-screen: %d", name, target == nil ? 0 : 1, target?.isOnScreen == true ? 1 : 0)
+            guard target != nil else {
+                temporarilyShown.remove(key.owner)
+                requestReconcile()
+                setItemError(key.owner, "Couldn't bring \(name) back to open it. Try \"Show Grouped Icons in Menu Bar\" from Stacker's menu.")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(350))   // let it settle in the bar
+            await parkNextToGroups(owners: [key.owner])
+            target = await Task.detached { MenuBarScanner.scan() }.value.first { $0.key == key } ?? target
+            scheduleRehide(owner: key.owner)
+        }
+        NSLog("Stacker: pressing %@ at x=%.0f", name, target?.frame.minX ?? -1)
+        guard let target, ItemInteraction.press(target) else {
+            setItemError(key.owner, "\(name) didn't respond.")
             return
         }
-        if !ItemInteraction.press(target) {
-            model.banner = "\(target.displayName) didn't respond. Choose \"Show Grouped Icons\" from Stacker's menu and click it in the bar."
+    }
+
+    private func setItemError(_ owner: String, _ message: String) {
+        model.itemErrors[owner] = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            if self?.model.itemErrors[owner] == message { self?.model.itemErrors[owner] = nil }
         }
+    }
+
+    /// Hides a temporarily shown app again after the user's next click or keystroke (or 30 s, whichever first).
+    private func scheduleRehide(owner: String) {
+        if let rehideMonitor { NSEvent.removeMonitor(rehideMonitor); self.rehideMonitor = nil }
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self, self.temporarilyShown.contains(owner) else { return }
+            if let m = self.rehideMonitor { NSEvent.removeMonitor(m); self.rehideMonitor = nil }
+            self.temporarilyShown.remove(owner)
+            self.requestReconcile()
+        }
+        // Skip the click that opened the menu.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.temporarilyShown.contains(owner) else { return }
+            self.rehideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { MainActor.assumeIsolated { finish() } }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { finish() } }
     }
 
     // MARK: Menus & windows
