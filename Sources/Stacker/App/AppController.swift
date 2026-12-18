@@ -29,6 +29,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var hiddenByUs: [String: String] = [:]
     /// Apps that are currently off, whether Stacker or the user switched them. Their icons aren't drawn anywhere.
     private var confirmedOff: Set<String> = []
+    /// Remembered from the last run but not yet verified against System Settings.
+    private var assumedOff: Set<String> = []
     private var reconcileTask: Task<Void, Never>?
     private var reconcileDirty = false
     private var lastReconcile = Date.distantPast
@@ -57,7 +59,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         sigterm?.setEventHandler { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
         sigterm?.resume()
         hiddenByUs = UserDefaults.standard.dictionary(forKey: "hiddenByUs") as? [String: String] ?? [:]
-        confirmedOff = Set(hiddenByUs.keys)   // switched off by an earlier run: their icons aren't drawn, don't capture them
+        assumedOff = Set(hiddenByUs.keys)   // probably still off from an earlier run: don't capture them, but verify before trusting
 
         let actions = DrawerActions(
             activate: { [weak self] key in self?.activate(key) },
@@ -104,6 +106,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         Task {
             let outcome = await MenuBarVisibility.apply(names)
             NSLog("Stacker: restored %d icon(s) on quit (error: %@)", outcome.flipped.count, outcome.error ?? "none")
+            if outcome.error == nil && outcome.missing.isEmpty {
+                UserDefaults.standard.removeObject(forKey: "hiddenByUs")   // everything is back on: nothing to remember
+            }
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -134,14 +139,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         // A switched-off app's Accessibility frame is stale and may sit on top of another icon (or Stacker's own), so
         // anything overlapping another item is skipped as well – capturing it would photograph the wrong icon.
         let visible = targets.filter { t in
-            !confirmedOff.contains(t.key.owner)
+            !confirmedOff.contains(t.key.owner) && !assumedOff.contains(t.key.owner)
                 && !items.contains { $0.key != t.key && $0.frame.intersection(t.frame).width > 4 && $0.frame.intersection(t.frame).height > 4 }
         }
         var changed = visible.isEmpty ? [] : await captureAndDetect(items: items, targets: visible)
 
         // Switched-off apps: fall back to whatever text they expose (title, tooltip…).
         var texts: [ItemKey: UInt64] = [:]
-        for item in targets where confirmedOff.contains(item.key.owner) && !item.axText.replacingOccurrences(of: "\u{1F}", with: "").isEmpty {
+        for item in targets where (confirmedOff.contains(item.key.owner) || assumedOff.contains(item.key.owner)) && !item.axText.replacingOccurrences(of: "\u{1F}", with: "").isEmpty {
             texts[item.key] = UInt64(bitPattern: Int64(item.axText.hashValue))
         }
         changed += textTracker.update(texts)
@@ -312,7 +317,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         func popoverOpen() -> Bool {
             NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         }
+        var logged = false
         while !Task.isCancelled, popoverOpen() || Date().timeIntervalSince(lastTreeChange) < 4 {
+            if !logged, popoverOpen() {
+                logged = true
+                NSLog("Stacker: waiting, open windows: %@", NSApp.windows.filter(\.isVisible).map { String(describing: type(of: $0)) }.joined(separator: ", "))
+            }
             try? await Task.sleep(for: .milliseconds(400))
         }
     }
@@ -367,7 +377,9 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         let outcome = await MenuBarVisibility.apply(request)
         if let error = outcome.error { NSLog("Stacker: %@", error); model.banner = error }
-        else { model.banner = nil }
+        else if !outcome.missing.isEmpty {
+            model.banner = "System Settings has no switch for \(outcome.missing.sorted().joined(separator: ", ")), so it stays in the menu bar."
+        } else { model.banner = nil }
 
         for owner in toDisable {
             guard let name = nameOf[owner] else { continue }
@@ -375,11 +387,14 @@ final class AppController: NSObject, NSApplicationDelegate {
                 failedUntil[owner] = Date().addingTimeInterval(3600)   // no row in System Settings (e.g. a system item): don't keep retrying
             } else if outcome.states[name] == false {
                 confirmedOff.insert(owner)
+                assumedOff.remove(owner)
                 if outcome.flipped[name] == false { hiddenByUs[owner] = name }   // only undo what we did ourselves
             } else {
                 failedUntil[owner] = Date().addingTimeInterval(60)
             }
         }
+        assumedOff.subtract(toEnable)
+        for owner in toDisable where !confirmedOff.contains(owner) { assumedOff.remove(owner) }
         for owner in toEnable {
             guard let name = nameOf[owner] else { continue }
             if outcome.states[name] == true || outcome.missing.contains(name) {
